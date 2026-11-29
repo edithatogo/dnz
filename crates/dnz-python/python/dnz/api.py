@@ -88,8 +88,7 @@ def _request_params(query, options):
             params[name] = ",".join(map(str, value)) if isinstance(value, (list, tuple)) else value
     for kind in ("_and", "_or", "_without"):
         for field, values in (options.get(kind) or {}).items():
-            for value in values:
-                params[f"{kind[1:]}[{field}][]"] = value
+            params[f"{kind[1:]}[{field}][]"] = list(values)
     for key, value in (options.get("extra_params") or {}).items():
         if key in {"api_key", "key", "wild"}:
             raise ValueError(f"unsafe extra_params key: {key}")
