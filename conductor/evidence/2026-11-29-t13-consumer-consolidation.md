@@ -28,7 +28,18 @@ Command: `python -m unittest discover -s crates/dnz-python/python/tests -v`.
   policy and package metadata remain unchanged.
 - `git diff --check` passed for the focused change before the environment became
   unavailable. The source/test patch was then restored from the inspected base
-  through the GitHub connector; the final hosted tree was not rerun locally.
+  through the GitHub connector.
+
+After environment restoration, a separate worktree was fetched at exact source
+`9913e65ff866c66fa449e8b4574d5ea9765b9ec3`. All four tests passed again on both
+CPython 3.12 and an isolated CPython 3.14.10 interpreter. The 3.14 run still uses
+the fake native builder: it qualifies the Python facade diagnostic on the
+supported interpreter family, not a built/installed Rust-backed wheel. No
+repository dependency or runtime policy changed. Canonical manifest/state YAML,
+T13 status, preserved T11 blocker and evidence-path checks also passed.
+
+Independent review of the exact source/test change found no introduced blocker.
+Native-wheel and full hosted acceptance remain separate from that source review.
 
 ## Outstanding evidence and ownership
 
