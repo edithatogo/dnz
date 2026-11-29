@@ -1,12 +1,12 @@
 schema_version: 2
-last_updated_utc: 2026-08-10T12:08:05Z
-repository_head: 9bf730f41118d2c4c1c23f0b96d76337d0c9cadb
-branch: codex/dnz-modernisation
+last_updated_utc: 2026-11-29T10:05:38Z
+repository_head: 3e6ad4c9a476488d2630058114525302c86236d1
+branch: consolidation/pydnz-consumer-parity-20261129
 
 # Canonical status is recorded here; definitions live in manifest.yaml.
-active_track: T11
-active_slice: external-registry-acceptance
-status: blocked
+active_track: T13
+active_slice: repeated-filter-contract-and-consumer-qualification
+status: in_progress
 
 track_status:
   T00: complete
@@ -22,6 +22,7 @@ track_status:
   T10: complete
   T11: blocked
   T12: complete
+  T13: in_progress
 
 verified_gates:
   - cargo fmt --all -- --check
@@ -96,7 +97,7 @@ completed_tracks:
   - T09
   - T10
 blocked_tracks: [T11]
-in_progress_tracks: []
+in_progress_tracks: [T13]
 deferred_tracks: []
 latest_evidence:
   - conductor/evidence/2026-07-13-baseline.md
@@ -112,9 +113,10 @@ latest_evidence:
   - conductor/evidence/2026-07-15-t09-evidence-pack.md
   - conductor/evidence/2026-07-16-t10-hardening.md
   - conductor/evidence/2026-08-02-t11-t12-inventory.md
-latest_handoff: conductor/evidence/2026-08-02-t11-t12-inventory.md
+  - conductor/evidence/2026-11-29-t13-consumer-consolidation.md
+latest_handoff: conductor/evidence/2026-11-29-t13-consumer-consolidation.md
 notes:
-  - manifest.yaml is the sole source for T00-T10 definitions, priorities, dependencies, and acceptance criteria.
+  - manifest.yaml is the sole source for T00-T10 and T13 definitions, priorities, dependencies, and acceptance criteria.
   - state.yaml is the sole source for current status, blockers, verification, and handoff state.
   - The legacy tracks.md is now a compatibility index and must not contain independent track statuses.
   - T01 transport/auth/cache/error acceptance is verified by the executable core gate and is complete.
@@ -137,3 +139,5 @@ notes:
   - Hosted hardening run 30755301583 passed for commit 13ad4a3c: Rust, MSRV, OpenAPI drift, container smoke, audit/licenses/secrets/SBOM, and Python/MCP/package checks all passed; opt-in live API smoke remained skipped.
   - T12 hosted run 30773596219 passed for commit 4608cd27: bounded mutation, workflow policy, registry metadata, Rust, MSRV, OpenAPI, container, security, packaging, and adapter checks all passed; live API smoke remained skipped. T12 is complete.
   - T11 metadata-only Hugging Face publication to edithatogo/digitalnz is verified for three registry files; Dataset Viewer Croissant acceptance returned 404 and is not claimed. T11 remains blocked on DOI minting and DigitalNZ/provider acceptance.
+  - T13 is a separate consumer-retirement and full GUI-to-CLI acceptance gate; it does not reopen the accepted historical T04/T05 surface or claim that every legacy consumer has migrated.
+  - Earlier verified_gates and completion notes are historical evidence at their recorded commits, not a current-head CI claim. Current T13 evidence records focused Python checks and outstanding native/hosted gates.
