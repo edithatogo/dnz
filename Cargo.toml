@@ -25,8 +25,8 @@ wiremock = "0.6"
 proptest = "1.4"
 nutype = { version = "0.4", features = ["serde"] }
 polars-core = { version = "0.54", default-features = false }
-parquet = { version = "=59.3.1", default-features = false, features = ["arrow"] }
-arrow-array = "=59.3.1"
-arrow-schema = "=59.3.1"
+parquet = { version = "=59.3.3", default-features = false, features = ["arrow"] }
+arrow-array = "=59.3.3"
+arrow-schema = "=59.3.3"
 rand = "0.8"
 rusqlite = { version = "=0.43.0", features = ["bundled"] }
