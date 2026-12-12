@@ -26,7 +26,7 @@ proptest = "1.4"
 nutype = { version = "0.4", features = ["serde"] }
 polars-core = { version = "0.54", default-features = false }
 parquet = { version = "60.0", default-features = false, features = ["arrow"] }
-arrow-array = "56.2"
-arrow-schema = "56.2"
+arrow-array = "60.0"
+arrow-schema = "60.0"
 rand = "0.8"
 rusqlite = { version = "0.37", features = ["bundled"] }
