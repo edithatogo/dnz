@@ -4,5 +4,5 @@
 	branch = master
 [submodule "pydnz"]
 	path = pydnz
-	url = https://github.com/edithatogo/pydnz.git
+	url = https://github.com/fogonwater/pydnz.git
 	branch = master
