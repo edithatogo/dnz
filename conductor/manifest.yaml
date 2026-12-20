@@ -152,3 +152,15 @@ tracks:
       - crates, CLI binaries, PyPI wheels, Pixi/Conda and optional image are smoke-tested
       - release archives exclude incompatible/unwanted submodules
       - documented MSRV, semver/deprecation policy, benchmarks and release checklist
+
+  - id: T13
+    title: Consumer consolidation and complete GUI-to-CLI acceptance
+    priority: P1
+    depends_on: [T04, T05, T10]
+    acceptance:
+      - independently authored pydnz behavioural fixtures preserve accepted request and result contracts
+      - supported Python 3.14 wheels and actual consumer environments pass before any repin
+      - package identity, intentional differences, GPL provenance and current consumers are recorded
+      - any owned GUI action has a documented and tested CLI equivalent including auth, errors, cancellation, export and recovery
+      - current CI and release owners qualify the exact migration head and a reversible rollback
+      - upstream reference and existing consumers remain available until separate retirement approval
