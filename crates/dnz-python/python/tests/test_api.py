@@ -4,6 +4,7 @@ import sys
 import types
 import unittest
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
@@ -70,6 +71,25 @@ class ApiCompatibilityTests(unittest.TestCase):
     def test_missing_search_criteria_is_rejected(self):
         with self.assertRaises(ValueError):
             Dnz().search()
+
+    def test_request_description_preserves_repeated_filter_values(self):
+        client = Dnz("secret-token")
+        filters = {
+            "_and": {"category": ["Images", "Audio"]},
+            "_or": {"subject": ["Māori", "arts & culture"]},
+            "_without": {"content_partner": ["A/B", "A+B"]},
+        }
+        results = client.search("kiwi", **filters)
+        query = parse_qs(urlparse(results.request.url).query)
+        for kind, fields in filters.items():
+            for field, values in fields.items():
+                self.assertEqual(query[f"{kind[1:]}[{field}][]"], values)
+                self.assertIn(
+                    (f"{kind[1:]}_filter", (field, values)),
+                    client._client.last_builder.calls,
+                )
+        self.assertNotIn("secret-token", results.request.url)
+        self.assertNotIn("secret-token", repr(results.request))
 
 
 if __name__ == "__main__":
