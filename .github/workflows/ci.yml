@@ -21,7 +21,7 @@ jobs:
       - name: Install Python 3.14
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          python-version: '3.15'
+          python-version: '3.14'
 
       - name: Validate Python 3.14-only policy
         run: python scripts/check_python_runtime_policy.py
