@@ -16,6 +16,6 @@ crate-type = ["cdylib"]
 
 [dependencies]
 dnz-core = { version = "0.1.0", path = "../dnz-core", default-features = false }
-pyo3 = { version = "0.29", features = ["extension-module"] }
+pyo3 = { version = "0.30", features = ["extension-module"] }
 tokio = { workspace = true }
 serde_json = { workspace = true }
