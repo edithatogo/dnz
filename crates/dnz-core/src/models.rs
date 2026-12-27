@@ -394,26 +394,26 @@ fn parse_xml_document(xml: &[u8]) -> anyhow::Result<XmlNode> {
     loop {
         match reader.read_event_into(&mut buffer)? {
             Event::Start(start) => stack.push(XmlNode {
-                name: String::from_utf8(start.name().as_ref().to_vec())?,
+                name: start.name().as_ref().to_string(),
                 ..XmlNode::default()
             }),
             Event::Empty(empty) => attach_xml_node(
                 &mut stack,
                 &mut root,
                 XmlNode {
-                    name: String::from_utf8(empty.name().as_ref().to_vec())?,
+                    name: empty.name().as_ref().to_string(),
                     ..XmlNode::default()
                 },
             )?,
             Event::Text(text) => {
                 if let Some(node) = stack.last_mut() {
-                    let decoded = text.decode()?;
-                    node.text.push_str(&quick_xml::escape::unescape(&decoded)?);
+                    node.text
+                        .push_str(&quick_xml::escape::unescape(text.as_ref())?);
                 }
             }
             Event::CData(text) => {
                 if let Some(node) = stack.last_mut() {
-                    node.text.push_str(&String::from_utf8_lossy(text.as_ref()));
+                    node.text.push_str(text.as_ref());
                 }
             }
             Event::End(_) => {
@@ -426,8 +426,7 @@ fn parse_xml_document(xml: &[u8]) -> anyhow::Result<XmlNode> {
                 anyhow::bail!("XML response contains unsupported entity declarations")
             }
             Event::GeneralRef(reference) => {
-                let name = reference.decode()?;
-                let replacement = match name.as_ref() {
+                let replacement = match reference.as_ref() {
                     "amp" => "&".to_string(),
                     "apos" => "'".to_string(),
                     "gt" => ">".to_string(),

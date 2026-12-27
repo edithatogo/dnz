@@ -25,7 +25,6 @@ reqwest = { workspace = true }
 tracing = { workspace = true }
 thiserror = { workspace = true }
 anyhow = { workspace = true }
-nutype = { workspace = true }
 polars-core = { workspace = true, optional = true }
 parquet = { workspace = true, optional = true }
 arrow-array = { workspace = true, optional = true }
