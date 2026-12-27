@@ -391,382 +391,6 @@ impl MoreLikeThisQueryBuilder {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
-    use wiremock::matchers::{header, method, query_param};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    fn temp_cache_path(name: &str) -> PathBuf {
-        let unique = format!(
-            "dnz-client-cache-{name}-{}-{}.sqlite",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .expect("clock should be after unix epoch")
-                .as_nanos()
-        );
-        std::env::temp_dir().join(unique)
-    }
-
-    #[test]
-    fn per_page_clamps_to_api_bounds() {
-        let client = Client::new("test");
-
-        assert_eq!(client.search("a").per_page(0).per_page, 0);
-        assert_eq!(client.search("a").per_page(1).per_page, 1);
-        assert_eq!(client.search("a").per_page(100).per_page, 100);
-        assert_eq!(client.search("a").per_page(1_000).per_page, 100);
-    }
-
-    #[test]
-    fn query_contract_validates_bbox_and_protected_extra_parameters() {
-        let client = Client::unauthenticated();
-        assert!(client
-            .search("a")
-            .try_geo_bbox(40.0, -10.0, -40.0, 10.0)
-            .is_ok());
-        assert!(client
-            .search("a")
-            .try_geo_bbox(100.0, 0.0, 0.0, 0.0)
-            .is_err());
-        assert!(client
-            .search("a")
-            .try_extra_param("api_key", "secret")
-            .is_err());
-        assert!(client.search("a").try_extra_param("format", "json").is_ok());
-        assert!(client.search("a").try_extra_param("fields", "id").is_err());
-    }
-
-    #[test]
-    fn query_builder_stores_structured_filters() {
-        let builder = Client::new("test")
-            .search("kauri")
-            .and_filter("year", vec!["1901".to_string()])
-            .or_filter("category", vec!["Images".to_string()])
-            .without_filter("content_partner", vec!["Example".to_string()])
-            .geo_bbox(1.0, 2.0, 3.0, 4.0)
-            .sort("date", "desc");
-
-        assert_eq!(builder.and_filters["year"], vec!["1901"]);
-        assert_eq!(builder.or_filters["category"], vec!["Images"]);
-        assert_eq!(builder.without_filters["content_partner"], vec!["Example"]);
-        assert_eq!(builder.geo_bbox, Some([1.0, 2.0, 3.0, 4.0]));
-        assert_eq!(builder.sort.as_deref(), Some("date"));
-        assert_eq!(builder.direction.as_deref(), Some("desc"));
-    }
-
-    #[test]
-    fn canonical_query_params_encode_nested_filters_and_repeated_values() {
-        let builder = Client::unauthenticated()
-            .search("te reo & 日本語")
-            .per_page(0)
-            .try_extra_param("format", "json&csv")
-            .unwrap()
-            .try_filter(FilterExpr::all(vec![
-                FilterExpr::field("title", vec!["A&B".into(), "第二".into()]),
-                FilterExpr::any(vec![FilterExpr::field("category", vec!["Images".into()])]),
-            ]))
-            .unwrap();
-
-        let params = builder.query_params().unwrap();
-        assert!(params.contains(&("per_page".into(), "0".into())));
-        assert!(params.contains(&("and[title][]".into(), "A&B".into())));
-        assert!(params.contains(&("and[title][]".into(), "第二".into())));
-        assert!(params.contains(&("and[or][category][]".into(), "Images".into())));
-        assert!(params.contains(&("format".into(), "json&csv".into())));
-        assert!(params.windows(2).all(|pair| pair[0] <= pair[1]));
-    }
-
-    #[test]
-    fn query_contract_rejects_antimeridian_and_unsafe_extra_keys() {
-        let client = Client::unauthenticated();
-        assert!(client
-            .search("a")
-            .try_geo_bbox(10.0, 170.0, -10.0, -170.0)
-            .is_err());
-        assert!(client.search("a").try_extra_param("", "value").is_err());
-        assert!(client
-            .search("a")
-            .try_extra_param("format?x", "json")
-            .is_err());
-        assert!(client
-            .search("a")
-            .try_filter(FilterExpr::field("bad[field]", vec!["x".into()]))
-            .is_err());
-    }
-
-    #[test]
-    fn test_clear_cache() {
-        let client = Client::new("test");
-        // Send a search (no actual HTTP call will be made with a fake API key,
-        // but the builder is created, and cache is empty initially)
-        let _builder = client.search("test").fields(vec!["id".to_string()]);
-        // Cache is empty after creation
-        {
-            let cache = client.cache.lock().unwrap();
-            assert!(cache.is_empty());
-        }
-        // Clear cache (should not panic even when already empty)
-        client.clear_cache();
-        {
-            let cache = client.cache.lock().unwrap();
-            assert!(cache.is_empty());
-        }
-    }
-
-    #[tokio::test]
-    async fn test_cache_hit_returns_cached_response() {
-        let mock_server = MockServer::start().await;
-
-        let response_body = serde_json::json!({
-            "search": {
-                "result_count": 1,
-                "results": [
-                    { "id": "1", "title": "Cached Record" }
-                ]
-            }
-        });
-
-        // Only expect 1 HTTP request — the second call should use cache
-        Mock::given(method("GET"))
-            .and(query_param("text", "kauri"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(response_body))
-            .expect(1)
-            .mount(&mock_server)
-            .await;
-
-        let client = Client::new("test_key").with_base_url(mock_server.uri());
-
-        // First call — hits the mock server
-        let result1 = client.search("kauri").send().await.unwrap();
-        assert_eq!(result1.search.result_count, 1);
-        assert_eq!(result1.search.results[0].id, "1");
-
-        // Second call — should return from cache
-        let result2 = client.search("kauri").send().await.unwrap();
-        assert_eq!(result2.search.result_count, 1);
-        assert_eq!(result2.search.results[0].id, "1");
-    }
-
-    #[tokio::test]
-    async fn offline_mode_fails_without_a_cached_response() {
-        let error = Client::unauthenticated()
-            .offline()
-            .search("uncached")
-            .send()
-            .await
-            .expect_err("offline uncached query should fail");
-
-        assert!(error.to_string().contains("offline mode"));
-    }
-
-    #[tokio::test]
-    async fn persistent_cache_is_reused_across_client_instances() {
-        let mock_server = MockServer::start().await;
-        let cache_path = temp_cache_path("reuse");
-
-        let response_body = serde_json::json!({
-            "search": {
-                "result_count": 1,
-                "results": [
-                    { "id": "1", "title": "Persisted Record" }
-                ],
-                "facets": {}
-            }
-        });
-
-        Mock::given(method("GET"))
-            .and(query_param("text", "kauri"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(response_body))
-            .expect(1)
-            .mount(&mock_server)
-            .await;
-
-        let first_client = Client::new("first-key")
-            .with_base_url(mock_server.uri())
-            .with_cache_path(&cache_path)
-            .expect("persistent cache should initialize");
-        let first_result = first_client.search("kauri").send().await.unwrap();
-        assert_eq!(first_result.search.results[0].title, "Persisted Record");
-
-        let second_client = Client::new("first-key")
-            .with_base_url(mock_server.uri())
-            .with_cache_path(&cache_path)
-            .expect("persistent cache should initialize");
-        let second_result = second_client.search("kauri").send().await.unwrap();
-        assert_eq!(second_result.search.results[0].title, "Persisted Record");
-
-        let _ = std::fs::remove_file(cache_path);
-    }
-
-    #[tokio::test]
-    async fn configured_token_uses_header_by_default() {
-        let mock_server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(header("Authentication-Token", "secret-token"))
-            .and(query_param("per_page", "0"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "search": {"result_count": 2, "results": [], "facets": {}}
-            })))
-            .expect(1)
-            .mount(&mock_server)
-            .await;
-
-        let response = Client::new("secret-token")
-            .with_base_url(mock_server.uri())
-            .search("health")
-            .per_page(0)
-            .send()
-            .await
-            .expect("header-authenticated request should succeed");
-        assert_eq!(response.search.result_count, 2);
-    }
-
-    #[tokio::test]
-    async fn legacy_auth_is_explicitly_query_based() {
-        let mock_server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(query_param("api_key", "legacy-secret"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "search": {"result_count": 1, "results": [], "facets": {}}
-            })))
-            .expect(1)
-            .mount(&mock_server)
-            .await;
-
-        Client::new("legacy-secret")
-            .with_base_url(mock_server.uri())
-            .with_legacy_query_key_auth()
-            .search("health")
-            .send()
-            .await
-            .expect("explicit legacy auth should succeed");
-    }
-
-    #[test]
-    fn cache_key_excludes_api_key_value() {
-        let builder = Client::new("secret-key").search("kauri");
-        let query_params = vec![
-            ("api_key".to_string(), "secret-key".to_string()),
-            ("text".to_string(), "kauri".to_string()),
-        ];
-
-        let cache_key = builder.cache_key(&query_params);
-
-        assert!(!cache_key.contains("secret-key"));
-        assert!(cache_key.contains("kauri"));
-    }
-
-    #[test]
-    fn cache_key_canonicalizes_query_parameter_order() {
-        let builder = Client::new("secret-key").search("kauri");
-        let left = vec![
-            ("api_key".to_string(), "secret-key".to_string()),
-            ("text".to_string(), "kauri".to_string()),
-            ("and[category][]".to_string(), "Images".to_string()),
-        ];
-        let right = vec![
-            ("and[category][]".to_string(), "Images".to_string()),
-            ("text".to_string(), "kauri".to_string()),
-            ("api_key".to_string(), "different-key".to_string()),
-        ];
-
-        assert_eq!(builder.cache_key(&left), builder.cache_key(&right));
-    }
-
-    #[test]
-    fn cache_namespace_differs_between_credentials_without_revealing_them() {
-        let first = Client::new("first-secret").search("kauri");
-        let second = Client::new("second-secret").search("kauri");
-        let params = vec![("text".to_string(), "kauri".to_string())];
-
-        let first_key = first.cache_key(&params);
-        let second_key = second.cache_key(&params);
-        assert_ne!(first_key, second_key);
-        assert!(!first_key.contains("first-secret"));
-        assert!(!second_key.contains("second-secret"));
-    }
-
-    #[test]
-    fn retry_after_is_parsed_and_bounded() {
-        let mut headers = reqwest::header::HeaderMap::new();
-        headers.insert(reqwest::header::RETRY_AFTER, "999".parse().unwrap());
-        assert_eq!(retry_after_delay(&headers), Some(Duration::from_secs(60)));
-
-        headers.insert(reqwest::header::RETRY_AFTER, "0".parse().unwrap());
-        assert_eq!(retry_after_delay(&headers), Some(Duration::ZERO));
-    }
-
-    #[test]
-    fn test_query_builder_url_construction() {
-        let client = Client::new("test_key");
-
-        // Test basic fields and facets
-        let builder = client
-            .search("kauri")
-            .fields(vec!["id".to_string(), "title".to_string()])
-            .facet("category")
-            .page(2)
-            .per_page(50);
-
-        assert_eq!(builder.text, "kauri");
-        assert_eq!(builder.fields, vec!["id", "title"]);
-        assert_eq!(builder.facets, vec!["category"]);
-        assert_eq!(builder.page, 2);
-        assert_eq!(builder.per_page, 50);
-
-        // Test sort and direction
-        let builder = client.search("test").sort("date", "desc");
-        assert_eq!(builder.sort.as_deref(), Some("date"));
-        assert_eq!(builder.direction.as_deref(), Some("desc"));
-
-        // Test geo_bbox
-        let builder = client.search("test").geo_bbox(-45.0, 166.0, -48.0, 179.0);
-        assert_eq!(builder.geo_bbox, Some([-45.0, 166.0, -48.0, 179.0]));
-
-        // Test filters combination
-        let builder = client
-            .search("test")
-            .and_filter("year", vec!["1900".to_string(), "1901".to_string()])
-            .or_filter("category", vec!["Images".to_string()])
-            .without_filter("content_partner", vec!["Excluded".to_string()]);
-        assert_eq!(builder.and_filters["year"], vec!["1900", "1901"]);
-        assert_eq!(builder.or_filters["category"], vec!["Images"]);
-        assert_eq!(builder.without_filters["content_partner"], vec!["Excluded"]);
-
-        // Test facets_page and facets_per_page
-        let builder = client
-            .search("test")
-            .facet("category")
-            .facets_page(3)
-            .facets_per_page(25);
-        assert_eq!(builder.facets_page, 3);
-        assert_eq!(builder.facets_per_page, 25);
-
-        // Test disable_cache
-        let builder = client.search("test").disable_cache();
-        assert!(!builder.use_cache);
-
-        // Test default values
-        let builder = client.search("default");
-        assert_eq!(builder.page, 1);
-        assert_eq!(builder.per_page, 20);
-        assert!(builder.fields.is_empty());
-        assert!(builder.facets.is_empty());
-        assert!(builder.sort.is_none());
-        assert!(builder.direction.is_none());
-        assert!(builder.geo_bbox.is_none());
-        assert!(builder.and_filters.is_empty());
-        assert!(builder.or_filters.is_empty());
-        assert!(builder.without_filters.is_empty());
-        assert!(!builder.exclude_filters_from_facets);
-        assert!(builder.extra_params.is_empty());
-        assert!(builder.use_cache);
-    }
-}
-
 /// Builder pattern wrapper for composing complex search parameters.
 #[derive(Debug)]
 pub struct QueryBuilder {
@@ -1379,4 +1003,380 @@ fn is_protected_extra_param(key: &str) -> bool {
             | "geo_bbox"
             | "exclude_filters_from_facets"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use wiremock::matchers::{header, method, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn temp_cache_path(name: &str) -> PathBuf {
+        let unique = format!(
+            "dnz-client-cache-{name}-{}-{}.sqlite",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("clock should be after unix epoch")
+                .as_nanos()
+        );
+        std::env::temp_dir().join(unique)
+    }
+
+    #[test]
+    fn per_page_clamps_to_api_bounds() {
+        let client = Client::new("test");
+
+        assert_eq!(client.search("a").per_page(0).per_page, 0);
+        assert_eq!(client.search("a").per_page(1).per_page, 1);
+        assert_eq!(client.search("a").per_page(100).per_page, 100);
+        assert_eq!(client.search("a").per_page(1_000).per_page, 100);
+    }
+
+    #[test]
+    fn query_contract_validates_bbox_and_protected_extra_parameters() {
+        let client = Client::unauthenticated();
+        assert!(client
+            .search("a")
+            .try_geo_bbox(40.0, -10.0, -40.0, 10.0)
+            .is_ok());
+        assert!(client
+            .search("a")
+            .try_geo_bbox(100.0, 0.0, 0.0, 0.0)
+            .is_err());
+        assert!(client
+            .search("a")
+            .try_extra_param("api_key", "secret")
+            .is_err());
+        assert!(client.search("a").try_extra_param("format", "json").is_ok());
+        assert!(client.search("a").try_extra_param("fields", "id").is_err());
+    }
+
+    #[test]
+    fn query_builder_stores_structured_filters() {
+        let builder = Client::new("test")
+            .search("kauri")
+            .and_filter("year", vec!["1901".to_string()])
+            .or_filter("category", vec!["Images".to_string()])
+            .without_filter("content_partner", vec!["Example".to_string()])
+            .geo_bbox(1.0, 2.0, 3.0, 4.0)
+            .sort("date", "desc");
+
+        assert_eq!(builder.and_filters["year"], vec!["1901"]);
+        assert_eq!(builder.or_filters["category"], vec!["Images"]);
+        assert_eq!(builder.without_filters["content_partner"], vec!["Example"]);
+        assert_eq!(builder.geo_bbox, Some([1.0, 2.0, 3.0, 4.0]));
+        assert_eq!(builder.sort.as_deref(), Some("date"));
+        assert_eq!(builder.direction.as_deref(), Some("desc"));
+    }
+
+    #[test]
+    fn canonical_query_params_encode_nested_filters_and_repeated_values() {
+        let builder = Client::unauthenticated()
+            .search("te reo & 日本語")
+            .per_page(0)
+            .try_extra_param("format", "json&csv")
+            .unwrap()
+            .try_filter(FilterExpr::all(vec![
+                FilterExpr::field("title", vec!["A&B".into(), "第二".into()]),
+                FilterExpr::any(vec![FilterExpr::field("category", vec!["Images".into()])]),
+            ]))
+            .unwrap();
+
+        let params = builder.query_params().unwrap();
+        assert!(params.contains(&("per_page".into(), "0".into())));
+        assert!(params.contains(&("and[title][]".into(), "A&B".into())));
+        assert!(params.contains(&("and[title][]".into(), "第二".into())));
+        assert!(params.contains(&("and[or][category][]".into(), "Images".into())));
+        assert!(params.contains(&("format".into(), "json&csv".into())));
+        assert!(params.windows(2).all(|pair| pair[0] <= pair[1]));
+    }
+
+    #[test]
+    fn query_contract_rejects_antimeridian_and_unsafe_extra_keys() {
+        let client = Client::unauthenticated();
+        assert!(client
+            .search("a")
+            .try_geo_bbox(10.0, 170.0, -10.0, -170.0)
+            .is_err());
+        assert!(client.search("a").try_extra_param("", "value").is_err());
+        assert!(client
+            .search("a")
+            .try_extra_param("format?x", "json")
+            .is_err());
+        assert!(client
+            .search("a")
+            .try_filter(FilterExpr::field("bad[field]", vec!["x".into()]))
+            .is_err());
+    }
+
+    #[test]
+    fn test_clear_cache() {
+        let client = Client::new("test");
+        // Send a search (no actual HTTP call will be made with a fake API key,
+        // but the builder is created, and cache is empty initially)
+        let _builder = client.search("test").fields(vec!["id".to_string()]);
+        // Cache is empty after creation
+        {
+            let cache = client.cache.lock().unwrap();
+            assert!(cache.is_empty());
+        }
+        // Clear cache (should not panic even when already empty)
+        client.clear_cache();
+        {
+            let cache = client.cache.lock().unwrap();
+            assert!(cache.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn test_cache_hit_returns_cached_response() {
+        let mock_server = MockServer::start().await;
+
+        let response_body = serde_json::json!({
+            "search": {
+                "result_count": 1,
+                "results": [
+                    { "id": "1", "title": "Cached Record" }
+                ]
+            }
+        });
+
+        // Only expect 1 HTTP request — the second call should use cache
+        Mock::given(method("GET"))
+            .and(query_param("text", "kauri"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response_body))
+            .expect(1)
+            .mount(&mock_server)
+            .await;
+
+        let client = Client::new("test_key").with_base_url(mock_server.uri());
+
+        // First call — hits the mock server
+        let result1 = client.search("kauri").send().await.unwrap();
+        assert_eq!(result1.search.result_count, 1);
+        assert_eq!(result1.search.results[0].id, "1");
+
+        // Second call — should return from cache
+        let result2 = client.search("kauri").send().await.unwrap();
+        assert_eq!(result2.search.result_count, 1);
+        assert_eq!(result2.search.results[0].id, "1");
+    }
+
+    #[tokio::test]
+    async fn offline_mode_fails_without_a_cached_response() {
+        let error = Client::unauthenticated()
+            .offline()
+            .search("uncached")
+            .send()
+            .await
+            .expect_err("offline uncached query should fail");
+
+        assert!(error.to_string().contains("offline mode"));
+    }
+
+    #[tokio::test]
+    async fn persistent_cache_is_reused_across_client_instances() {
+        let mock_server = MockServer::start().await;
+        let cache_path = temp_cache_path("reuse");
+
+        let response_body = serde_json::json!({
+            "search": {
+                "result_count": 1,
+                "results": [
+                    { "id": "1", "title": "Persisted Record" }
+                ],
+                "facets": {}
+            }
+        });
+
+        Mock::given(method("GET"))
+            .and(query_param("text", "kauri"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response_body))
+            .expect(1)
+            .mount(&mock_server)
+            .await;
+
+        let first_client = Client::new("first-key")
+            .with_base_url(mock_server.uri())
+            .with_cache_path(&cache_path)
+            .expect("persistent cache should initialize");
+        let first_result = first_client.search("kauri").send().await.unwrap();
+        assert_eq!(first_result.search.results[0].title, "Persisted Record");
+
+        let second_client = Client::new("first-key")
+            .with_base_url(mock_server.uri())
+            .with_cache_path(&cache_path)
+            .expect("persistent cache should initialize");
+        let second_result = second_client.search("kauri").send().await.unwrap();
+        assert_eq!(second_result.search.results[0].title, "Persisted Record");
+
+        let _ = std::fs::remove_file(cache_path);
+    }
+
+    #[tokio::test]
+    async fn configured_token_uses_header_by_default() {
+        let mock_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(header("Authentication-Token", "secret-token"))
+            .and(query_param("per_page", "0"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "search": {"result_count": 2, "results": [], "facets": {}}
+            })))
+            .expect(1)
+            .mount(&mock_server)
+            .await;
+
+        let response = Client::new("secret-token")
+            .with_base_url(mock_server.uri())
+            .search("health")
+            .per_page(0)
+            .send()
+            .await
+            .expect("header-authenticated request should succeed");
+        assert_eq!(response.search.result_count, 2);
+    }
+
+    #[tokio::test]
+    async fn legacy_auth_is_explicitly_query_based() {
+        let mock_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(query_param("api_key", "legacy-secret"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "search": {"result_count": 1, "results": [], "facets": {}}
+            })))
+            .expect(1)
+            .mount(&mock_server)
+            .await;
+
+        Client::new("legacy-secret")
+            .with_base_url(mock_server.uri())
+            .with_legacy_query_key_auth()
+            .search("health")
+            .send()
+            .await
+            .expect("explicit legacy auth should succeed");
+    }
+
+    #[test]
+    fn cache_key_excludes_api_key_value() {
+        let builder = Client::new("secret-key").search("kauri");
+        let query_params = vec![
+            ("api_key".to_string(), "secret-key".to_string()),
+            ("text".to_string(), "kauri".to_string()),
+        ];
+
+        let cache_key = builder.cache_key(&query_params);
+
+        assert!(!cache_key.contains("secret-key"));
+        assert!(cache_key.contains("kauri"));
+    }
+
+    #[test]
+    fn cache_key_canonicalizes_query_parameter_order() {
+        let builder = Client::new("secret-key").search("kauri");
+        let left = vec![
+            ("api_key".to_string(), "secret-key".to_string()),
+            ("text".to_string(), "kauri".to_string()),
+            ("and[category][]".to_string(), "Images".to_string()),
+        ];
+        let right = vec![
+            ("and[category][]".to_string(), "Images".to_string()),
+            ("text".to_string(), "kauri".to_string()),
+            ("api_key".to_string(), "different-key".to_string()),
+        ];
+
+        assert_eq!(builder.cache_key(&left), builder.cache_key(&right));
+    }
+
+    #[test]
+    fn cache_namespace_differs_between_credentials_without_revealing_them() {
+        let first = Client::new("first-secret").search("kauri");
+        let second = Client::new("second-secret").search("kauri");
+        let params = vec![("text".to_string(), "kauri".to_string())];
+
+        let first_key = first.cache_key(&params);
+        let second_key = second.cache_key(&params);
+        assert_ne!(first_key, second_key);
+        assert!(!first_key.contains("first-secret"));
+        assert!(!second_key.contains("second-secret"));
+    }
+
+    #[test]
+    fn retry_after_is_parsed_and_bounded() {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(reqwest::header::RETRY_AFTER, "999".parse().unwrap());
+        assert_eq!(retry_after_delay(&headers), Some(Duration::from_secs(60)));
+
+        headers.insert(reqwest::header::RETRY_AFTER, "0".parse().unwrap());
+        assert_eq!(retry_after_delay(&headers), Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn test_query_builder_url_construction() {
+        let client = Client::new("test_key");
+
+        // Test basic fields and facets
+        let builder = client
+            .search("kauri")
+            .fields(vec!["id".to_string(), "title".to_string()])
+            .facet("category")
+            .page(2)
+            .per_page(50);
+
+        assert_eq!(builder.text, "kauri");
+        assert_eq!(builder.fields, vec!["id", "title"]);
+        assert_eq!(builder.facets, vec!["category"]);
+        assert_eq!(builder.page, 2);
+        assert_eq!(builder.per_page, 50);
+
+        // Test sort and direction
+        let builder = client.search("test").sort("date", "desc");
+        assert_eq!(builder.sort.as_deref(), Some("date"));
+        assert_eq!(builder.direction.as_deref(), Some("desc"));
+
+        // Test geo_bbox
+        let builder = client.search("test").geo_bbox(-45.0, 166.0, -48.0, 179.0);
+        assert_eq!(builder.geo_bbox, Some([-45.0, 166.0, -48.0, 179.0]));
+
+        // Test filters combination
+        let builder = client
+            .search("test")
+            .and_filter("year", vec!["1900".to_string(), "1901".to_string()])
+            .or_filter("category", vec!["Images".to_string()])
+            .without_filter("content_partner", vec!["Excluded".to_string()]);
+        assert_eq!(builder.and_filters["year"], vec!["1900", "1901"]);
+        assert_eq!(builder.or_filters["category"], vec!["Images"]);
+        assert_eq!(builder.without_filters["content_partner"], vec!["Excluded"]);
+
+        // Test facets_page and facets_per_page
+        let builder = client
+            .search("test")
+            .facet("category")
+            .facets_page(3)
+            .facets_per_page(25);
+        assert_eq!(builder.facets_page, 3);
+        assert_eq!(builder.facets_per_page, 25);
+
+        // Test disable_cache
+        let builder = client.search("test").disable_cache();
+        assert!(!builder.use_cache);
+
+        // Test default values
+        let builder = client.search("default");
+        assert_eq!(builder.page, 1);
+        assert_eq!(builder.per_page, 20);
+        assert!(builder.fields.is_empty());
+        assert!(builder.facets.is_empty());
+        assert!(builder.sort.is_none());
+        assert!(builder.direction.is_none());
+        assert!(builder.geo_bbox.is_none());
+        assert!(builder.and_filters.is_empty());
+        assert!(builder.or_filters.is_empty());
+        assert!(builder.without_filters.is_empty());
+        assert!(!builder.exclude_filters_from_facets);
+        assert!(builder.extra_params.is_empty());
+        assert!(builder.use_cache);
+    }
 }

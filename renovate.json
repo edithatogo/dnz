@@ -2,5 +2,18 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "local>edithatogo/renovate-config"
+  ],
+  "packageRules": [
+    {
+      "description": "Keep the Python runtime on the supported 3.14 minor",
+      "matchFileNames": [
+        "pixi.toml",
+        "crates/dnz-python/pyproject.toml"
+      ],
+      "matchDepNames": [
+        "python"
+      ],
+      "allowedVersions": "/^3\\.14(\\.|$)/"
+    }
   ]
 }
